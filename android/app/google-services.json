@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "393985813241",
+    "project_id": "proximity-app-daa63",
+    "storage_bucket": "proximity-app-daa63.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:393985813241:android:0461e8e74ee9ff90491028",
+        "android_client_info": {
+          "package_name": "com.hemindi.proximity_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAP2GfuE1vQoTmSDPvLG7gERa6naSM9lmM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
