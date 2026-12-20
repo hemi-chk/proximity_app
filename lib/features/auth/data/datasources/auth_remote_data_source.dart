@@ -1,8 +1,8 @@
-import 'package:firebase_auth/firebase_auth.dart';
+﻿import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
-import '../../../../core/error/failures.dart';
-import '../models/user_model.dart';
+import 'package:proximity_app/core/error/failures.dart';
+import 'package:proximity_app/features/auth/data/models/user_model.dart';
 
 abstract class AuthRemoteDataSource {
   Stream<UserModel?> get authStateChanges;
@@ -12,11 +12,7 @@ abstract class AuthRemoteDataSource {
 }
 
 class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
-  AuthRemoteDataSourceImpl({
-    required FirebaseAuth firebaseAuth,
-    required GoogleSignIn googleSignIn,
-  })  : _firebaseAuth = firebaseAuth,
-        _googleSignIn = googleSignIn;
+  AuthRemoteDataSourceImpl(this._firebaseAuth, this._googleSignIn);
 
   final FirebaseAuth _firebaseAuth;
   final GoogleSignIn _googleSignIn;
