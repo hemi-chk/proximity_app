@@ -1,82 +1,141 @@
-﻿import 'package:firebase_auth/firebase_auth.dart';
-import 'package:google_sign_in/google_sign_in.dart';
+import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart' as lib;
+import 'package:permission_handler/permission_handler.dart';
 
-import 'package:proximity_app/core/error/failures.dart';
-import 'package:proximity_app/features/auth/data/models/user_model.dart';
+import 'beacon_scanner.dart';
+import 'distance/distance_calculator.dart';
+import 'distance/rssi_smoother.dart';
+import 'models/beacon_region.dart';
+import 'models/scanned_beacon.dart';
+import 'models/scanner_status.dart';
 
-abstract class AuthRemoteDataSource {
-  Stream<UserModel?> get authStateChanges;
-  Future<UserModel> signInWithGoogle();
-  Future<UserModel> signInWithApple();
-  Future<void> signOut();
-}
+/// [BeaconScanner] backed by the dchs_flutter_beacon plugin.
+/// This is the ONLY file in the project that imports the plugin.
+class DchsBeaconScanner implements BeaconScanner {
+  DchsBeaconScanner({RssiSmoother? smoother})
+      : _smoother = smoother ?? RssiSmoother();
 
-class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
-  AuthRemoteDataSourceImpl(this._firebaseAuth, this._googleSignIn);
+  final RssiSmoother _smoother;
+  final _calculator = const DistanceCalculator();
+  bool _initialized = false;
 
-  final FirebaseAuth _firebaseAuth;
-  final GoogleSignIn _googleSignIn;
-  bool _googleInitialized = false;
+  /// Used when a device doesn't report TX power. -59 dBm is the common
+  /// iBeacon default for "RSSI at 1 m".
+  static const _defaultTxPower = -59;
 
-  // google_sign_in v7 must be initialized once before use.
-  Future<void> _ensureGoogleInitialized() async {
-    if (_googleInitialized) return;
-    await _googleSignIn.initialize();
-    _googleInitialized = true;
-  }
-
-  @override
-  Stream<UserModel?> get authStateChanges =>
-      _firebaseAuth.authStateChanges().map(
-            (user) => user == null ? null : UserModel.fromFirebaseUser(user),
-          );
+  /// Needed for foreground scanning on Android 12+.
+  static const _foregroundPermissions = [
+    Permission.bluetoothScan,
+    Permission.bluetoothConnect,
+    Permission.locationWhenInUse,
+  ];
 
   @override
-  Future<UserModel> signInWithGoogle() async {
-    try {
-      await _ensureGoogleInitialized();
-
-      // 1. Google shows the account picker and returns the chosen account.
-      final account = await _googleSignIn.authenticate();
-
-      // 2. The ID token proves to Firebase who the user is.
-      final idToken = account.authentication.idToken;
-      if (idToken == null) {
-        throw const AuthFailure('Google did not return an ID token.');
-      }
-
-      // 3. Exchange it for a Firebase session.
-      final credential = GoogleAuthProvider.credential(idToken: idToken);
-      final result = await _firebaseAuth.signInWithCredential(credential);
-      return UserModel.fromFirebaseUser(result.user!);
-    } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        throw const AuthFailure('Sign-in cancelled.');
-      }
-      throw AuthFailure(e.description ?? 'Google sign-in failed.');
-    } on FirebaseAuthException catch (e) {
-      throw AuthFailure(e.message ?? 'Authentication failed.');
+  Future<ScannerStatus> checkStatus() async {
+    if (!await _hasForegroundPermissions()) {
+      return await _isPermanentlyDenied()
+          ? ScannerStatus.permissionPermanentlyDenied
+          : ScannerStatus.permissionDenied;
     }
-  }
 
-  @override
-  Future<UserModel> signInWithApple() async {
-    try {
-      final provider = AppleAuthProvider()
-        ..addScope('email')
-        ..addScope('name');
-      final result = await _firebaseAuth.signInWithProvider(provider);
-      return UserModel.fromFirebaseUser(result.user!);
-    } on FirebaseAuthException catch (e) {
-      throw AuthFailure(e.message ?? 'Apple sign-in failed.');
+    final bluetooth = await lib.flutterBeacon.bluetoothState;
+    if (bluetooth != lib.BluetoothState.stateOn) {
+      return ScannerStatus.bluetoothOff;
     }
+
+    if (!await lib.flutterBeacon.checkLocationServicesIfEnabled) {
+      return ScannerStatus.locationServicesOff;
+    }
+
+    // Foreground scanning works without this; background scanning doesn't.
+    if (!await Permission.locationAlways.isGranted) {
+      return ScannerStatus.backgroundPermissionDenied;
+    }
+
+    return ScannerStatus.ready;
   }
 
+  /// Location services have no change stream on Android, so we poll.
+  /// distinct() means listeners only hear about real changes,
+  /// e.g. Bluetooth being switched off mid-scan.
   @override
-  Future<void> signOut() async {
-    await Future.wait([
-      _firebaseAuth.signOut(),
-      _googleSignIn.signOut(),
-    ]);
+  Stream<ScannerStatus> get statusChanges =>
+      Stream<void>.periodic(const Duration(seconds: 2))
+          .asyncMap((_) => checkStatus())
+          .distinct();
+
+  @override
+  Future<ScannerStatus> requestPermissions() async {
+    await _foregroundPermissions.request();
+
+    if (await _hasForegroundPermissions()) {
+      // Android only allows asking for "Always" AFTER "While in use" is granted.
+      await Permission.locationAlways.request();
+      await Permission.notification.request();
+    }
+    return checkStatus();
+  }
+
+  /// Cancel the returned subscription to stop ranging.
+  @override
+  Stream<List<ScannedBeacon>> scan(List<BeaconRegion> regions) async* {
+    if (!_initialized) {
+      await lib.flutterBeacon.initializeScanning;
+      _initialized = true;
+    }
+
+    final libRegions = regions
+        .map(
+          (r) => lib.Region(
+            identifier: r.identifier,
+            proximityUUID: r.proximityUuid,
+            major: r.major,
+            minor: r.minor,
+          ),
+        )
+        .toList();
+
+    yield* lib.flutterBeacon.ranging(libRegions).map(
+          (result) => result.beacons
+              .map(_toScannedBeacon)
+              .whereType<ScannedBeacon>()
+              .toList(),
+        );
+  }
+
+  /// Clears smoothing history so a fresh scan doesn't reuse stale readings.
+  @override
+  Future<void> stopScanning() async => _smoother.reset();
+
+  ScannedBeacon? _toScannedBeacon(lib.Beacon beacon) {
+    final key =
+        '${beacon.proximityUUID.toUpperCase()}:${beacon.major}:${beacon.minor}';
+    final smoothed = _smoother.add(key, beacon.rssi);
+    if (smoothed == null) return null;
+
+    final txPower = beacon.txPower ?? _defaultTxPower;
+
+    return ScannedBeacon(
+      proximityUuid: beacon.proximityUUID,
+      major: beacon.major,
+      minor: beacon.minor,
+      rssi: beacon.rssi,
+      smoothedRssi: smoothed,
+      txPower: txPower,
+      distance: _calculator.calculate(rssi: smoothed, txPower: txPower),
+    );
+  }
+
+  Future<bool> _hasForegroundPermissions() async {
+    for (final permission in _foregroundPermissions) {
+      if (!await permission.isGranted) return false;
+    }
+    return true;
+  }
+
+  Future<bool> _isPermanentlyDenied() async {
+    for (final permission in _foregroundPermissions) {
+      if (await permission.isPermanentlyDenied) return true;
+    }
+    return false;
   }
 }
