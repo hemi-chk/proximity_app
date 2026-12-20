@@ -2,6 +2,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:proximity_app/core/di/injection.dart';
+import 'package:proximity_app/core/theme/app_theme.dart';
 import 'package:proximity_app/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:proximity_app/features/auth/presentation/pages/auth_gate.dart';
 
@@ -13,9 +14,9 @@ class ProximityApp extends StatelessWidget {
     return BlocProvider(
       create: (_) => sl<AuthBloc>()..add(const AuthStarted()),
       child: MaterialApp(
-        title: 'Proximity',
+        title: 'Proximity Aware',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+        theme: buildAppTheme(),
         home: const AuthGate(),
       ),
     );

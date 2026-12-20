@@ -1,4 +1,4 @@
-/// Errors the app understands, independent of Firebase/Google.
+/// Errors the app understands, independent of Firebase/Google/plugins.
 abstract class Failure implements Exception {
   const Failure(this.message);
   final String message;
@@ -9,4 +9,8 @@ abstract class Failure implements Exception {
 
 class AuthFailure extends Failure {
   const AuthFailure(super.message);
+}
+
+class AlertFailure extends Failure {
+  const AlertFailure(super.message);
 }

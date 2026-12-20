@@ -2,72 +2,113 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:proximity_app/core/constants/beacon_config.dart';
-import 'package:proximity_app/core/di/injection.dart';
-import 'package:proximity_app/features/auth/presentation/bloc/auth_bloc.dart';
+import 'package:proximity_app/core/theme/app_theme.dart';
+import 'package:proximity_app/core/widgets/cards.dart';
 import 'package:proximity_app/features/beacon/domain/entities/beacon_entity.dart';
 import 'package:proximity_app/features/beacon/domain/entities/scan_status.dart';
 import 'package:proximity_app/features/beacon/presentation/bloc/beacon_bloc.dart';
+import 'package:proximity_app/features/beacon/presentation/widgets/setup_permissions_view.dart';
+import 'package:proximity_app/features/home/presentation/widgets/proximity_app_bar.dart';
 
 class DashboardPage extends StatelessWidget {
   const DashboardPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    // Bloc lives as long as the dashboard: sign out closes it and stops scanning.
-    return BlocProvider(
-      create: (_) => sl<BeaconBloc>()..add(const BeaconMonitoringStarted()),
-      child: const _DashboardView(),
-    );
-  }
-}
-
-class _DashboardView extends StatelessWidget {
-  const _DashboardView();
-
-  @override
-  Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Nearby Beacons'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Sign out',
-            onPressed: () =>
-                context.read<AuthBloc>().add(const SignOutRequested()),
-          ),
-        ],
-      ),
+      appBar: const ProximityAppBar(showSignOut: true),
       body: BlocBuilder<BeaconBloc, BeaconState>(
         builder: (context, state) {
           final status = state.status;
           if (status == null) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (!status.canScan) return _StatusPanel(status: status);
+          if (!status.canScan) return SetupPermissionsView(status: status);
 
           final nearest = state.nearestInRange;
-          return Column(
-            children: [
-              if (status == ScanStatus.backgroundPermissionDenied)
-                const _Banner(
-                  icon: Icons.info_outline,
-                  text: 'Background scanning is off. Allow location '
-                      '"All the time" in Settings to get alerts when the app is closed.',
-                ),
-              if (nearest != null) _ProximityBanner(beacon: nearest),
-              Expanded(
-                child: state.beacons.isEmpty
-                    ? const _ScanningEmpty()
-                    : ListView.separated(
-                        padding: const EdgeInsets.all(16),
-                        itemCount: state.beacons.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (_, i) =>
-                            _BeaconTile(beacon: state.beacons[i]),
+          final strongest = state.beacons.fold<double?>(
+            null,
+            (m, b) => m == null || b.rssi > m ? b.rssi : m,
+          );
+
+          return RefreshIndicator(
+            onRefresh: () async =>
+                context.read<BeaconBloc>().add(const BeaconMonitoringStarted()),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              children: [
+                const _ScanHeader(),
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: StatCard(
+                        label: 'Active nodes',
+                        value: '${state.beacons.length}',
                       ),
-              ),
-            ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: StatCard(
+                        label: 'Strongest RSSI',
+                        value: strongest == null ? '--' : '${strongest.round()}',
+                        unit: 'dBm',
+                        filled: true,
+                      ),
+                    ),
+                  ],
+                ),
+                if (status == ScanStatus.backgroundPermissionDenied) ...[
+                  const SizedBox(height: 16),
+                  const InfoBanner(
+                    icon: Icons.info_outline,
+                    text: 'Background scanning is off. Allow location '
+                        '"All the time" to get alerts when the app is closed.',
+                  ),
+                ],
+                if (nearest != null) ...[
+                  const SizedBox(height: 16),
+                  InfoBanner(
+                    icon: Icons.near_me,
+                    color: AppColors.warning,
+                    background: AppColors.warningSoft,
+                    text: 'You are within '
+                        '${BeaconConfig.alertDistance.toStringAsFixed(0)} m of '
+                        'beacon ${nearest.major}-${nearest.minor} '
+                        '(about ${nearest.distance.toStringAsFixed(1)} m away).',
+                  ),
+                ],
+                const SizedBox(height: 28),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Detected Beacons',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => context
+                          .read<BeaconBloc>()
+                          .add(const BeaconMonitoringStarted()),
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('REFRESH'),
+                    ),
+                  ],
+                ),
+                const Text('Nearby localized identifiers', style: AppText.body),
+                const SizedBox(height: 12),
+                if (state.beacons.isEmpty)
+                  const _ScanningEmpty()
+                else
+                  ...state.beacons.map(
+                    (b) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _BeaconCard(beacon: b),
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       ),
@@ -75,83 +116,168 @@ class _DashboardView extends StatelessWidget {
   }
 }
 
-class _BeaconTile extends StatelessWidget {
-  const _BeaconTile({required this.beacon});
+class _ScanHeader extends StatelessWidget {
+  const _ScanHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        const SizedBox(height: 8),
+        Container(
+          width: 76,
+          height: 76,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppColors.primary.withValues(alpha: 0.12),
+          ),
+          alignment: Alignment.center,
+          child: Container(
+            width: 50,
+            height: 50,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppColors.primary,
+            ),
+            child: const Icon(Icons.radar, color: Colors.white),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'STATUS: ACTIVE',
+          style: AppText.label.copyWith(color: AppColors.primary),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Precision Scanning',
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Actively monitoring Bluetooth Low Energy signals in your '
+          'immediate perimeter.',
+          textAlign: TextAlign.center,
+          style: AppText.body,
+        ),
+      ],
+    );
+  }
+}
+
+class _BeaconCard extends StatelessWidget {
+  const _BeaconCard({required this.beacon});
   final BeaconEntity beacon;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final inRange = beacon.isWithin(BeaconConfig.alertDistance);
-    final distance =
-        beacon.distance < 0 ? '--' : '${beacon.distance.toStringAsFixed(1)} m';
+    final accent = inRange ? AppColors.warning : null;
+    final distanceColor = inRange ? AppColors.warning : AppColors.textPrimary;
 
-    return Card(
-      color: inRange ? scheme.primaryContainer : null,
-      child: ListTile(
-        leading: Icon(
-          Icons.sensors,
-          color: inRange ? scheme.primary : scheme.onSurfaceVariant,
-        ),
-        title: Text('Major ${beacon.major}  ·  Minor ${beacon.minor}'),
-        subtitle: Text(
-          beacon.uuid,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(distance, style: Theme.of(context).textTheme.titleMedium),
-            Text('${beacon.rssi.round()} dBm',
-                style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ProximityBanner extends StatelessWidget {
-  const _ProximityBanner({required this.beacon});
-  final BeaconEntity beacon;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Banner(
-      icon: Icons.near_me,
-      text: 'You are within ${BeaconConfig.alertDistance.toStringAsFixed(0)} m '
-          'of beacon ${beacon.major}/${beacon.minor} '
-          '(about ${beacon.distance.toStringAsFixed(1)} m away).',
-      highlight: true,
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.icon, required this.text, this.highlight = false});
-  final IconData icon;
-  final String text;
-  final bool highlight;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: highlight ? scheme.tertiaryContainer : scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
+    return AccentCard(
+      accent: accent,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text)),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Beacon ${beacon.major}-${beacon.minor}',
+                      style: AppText.title,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'UUID: ${beacon.uuid}',
+                      style: AppText.mono,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              if (inRange)
+                Container(
+                  margin: const EdgeInsets.only(left: 8, right: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    'WITHIN 5 M',
+                    style: AppText.label.copyWith(color: const Color(0xFF8A6A00)),
+                  ),
+                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text('DISTANCE', style: AppText.label),
+                  const SizedBox(height: 2),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: beacon.distance < 0
+                              ? '--'
+                              : beacon.distance.toStringAsFixed(1),
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            color: distanceColor,
+                          ),
+                        ),
+                        const TextSpan(
+                          text: ' m',
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _IdValue(label: 'MAJOR ID', value: '${beacon.major}'),
+              const SizedBox(width: 24),
+              _IdValue(label: 'MINOR ID', value: '${beacon.minor}'),
+              const SizedBox(width: 24),
+              _IdValue(label: 'RSSI', value: '${beacon.rssi.round()} dBm'),
+              const Spacer(),
+              Icon(
+                inRange ? Icons.location_on : Icons.bluetooth,
+                color: inRange ? AppColors.warning : AppColors.textSecondary,
+                size: 20,
+              ),
+            ],
+          ),
         ],
       ),
+    );
+  }
+}
+
+class _IdValue extends StatelessWidget {
+  const _IdValue({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: AppText.label),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ],
     );
   }
 }
@@ -161,89 +287,14 @@ class _ScanningEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 32),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         children: [
           CircularProgressIndicator(),
           SizedBox(height: 16),
-          Text('Scanning for beacons...'),
+          Text('Scanning for beacons...', style: AppText.body),
         ],
-      ),
-    );
-  }
-}
-
-/// Fallback UI for every state where scanning can't run.
-class _StatusPanel extends StatelessWidget {
-  const _StatusPanel({required this.status});
-  final ScanStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final (icon, title, message, canRequest) = switch (status) {
-      ScanStatus.permissionDenied => (
-          Icons.lock_outline,
-          'Permissions needed',
-          'Bluetooth and Location access are needed to find nearby beacons.',
-          true,
-        ),
-      ScanStatus.permissionPermanentlyDenied => (
-          Icons.block,
-          'Permissions blocked',
-          'Enable Nearby devices and Location for this app in '
-              'Settings > Apps > proximity_app > Permissions.',
-          false,
-        ),
-      ScanStatus.bluetoothOff => (
-          Icons.bluetooth_disabled,
-          'Bluetooth is off',
-          'Turn on Bluetooth to scan for beacons. Scanning resumes automatically.',
-          false,
-        ),
-      ScanStatus.locationServicesOff => (
-          Icons.location_off,
-          'Location is off',
-          'Android needs Location turned on for Bluetooth scanning. '
-              'Scanning resumes automatically.',
-          false,
-        ),
-      ScanStatus.unsupported => (
-          Icons.error_outline,
-          'Not supported',
-          'This device does not support Bluetooth Low Energy scanning.',
-          false,
-        ),
-      ScanStatus.ready || ScanStatus.backgroundPermissionDenied => (
-          Icons.check,
-          'Ready',
-          '',
-          false,
-        ),
-    };
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 64),
-            const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(message, textAlign: TextAlign.center),
-            if (canRequest) ...[
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () => context
-                    .read<BeaconBloc>()
-                    .add(const BeaconPermissionsRequested()),
-                child: const Text('Grant permissions'),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }
