@@ -1,6 +1,7 @@
 ﻿import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
+import 'package:proximity_app/core/constants/auth_config.dart';
 import 'package:proximity_app/core/error/failures.dart';
 import 'package:proximity_app/features/auth/data/models/user_model.dart';
 
@@ -21,7 +22,9 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   // google_sign_in v7 must be initialized once before use.
   Future<void> _ensureGoogleInitialized() async {
     if (_googleInitialized) return;
-    await _googleSignIn.initialize();
+    await _googleSignIn.initialize(
+      serverClientId: AuthConfig.googleServerClientId,
+    );
     _googleInitialized = true;
   }
 

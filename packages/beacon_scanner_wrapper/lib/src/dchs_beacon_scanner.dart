@@ -80,6 +80,14 @@ class DchsBeaconScanner implements BeaconScanner {
   Stream<List<ScannedBeacon>> scan(List<BeaconRegion> regions) async* {
     if (!_initialized) {
       await lib.flutterBeacon.initializeScanning;
+      try {
+        // Android keeps reporting a beacon ~10 s after its last packet by default.
+        // 3 s still absorbs a missed packet but drops switched-off beacons quickly.
+        await lib.flutterBeacon.setUseTrackingCache(true);
+        await lib.flutterBeacon.setMaxTrackingAge(3000);
+      } catch (_) {
+        // Not supported on every platform; defaults are fine there.
+      }
       _initialized = true;
     }
 
@@ -139,3 +147,4 @@ class DchsBeaconScanner implements BeaconScanner {
     return false;
   }
 }
+   
