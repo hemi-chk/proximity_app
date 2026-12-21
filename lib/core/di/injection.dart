@@ -1,6 +1,7 @@
 ﻿import 'package:beacon_scanner_wrapper/beacon_scanner_wrapper.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get_it/get_it.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -15,7 +16,9 @@ import 'package:proximity_app/features/auth/domain/repositories/auth_repository.
 import 'package:proximity_app/features/auth/domain/usecases/auth_usecases.dart';
 import 'package:proximity_app/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:proximity_app/features/beacon/data/repositories/beacon_repository_impl.dart';
+import 'package:proximity_app/features/beacon/data/services/local_proximity_notifier.dart';
 import 'package:proximity_app/features/beacon/domain/repositories/beacon_repository.dart';
+import 'package:proximity_app/features/beacon/domain/services/proximity_notifier.dart';
 import 'package:proximity_app/features/beacon/domain/usecases/beacon_usecases.dart';
 import 'package:proximity_app/features/beacon/presentation/bloc/beacon_bloc.dart';
 
@@ -51,13 +54,17 @@ void _initBeacon() {
 
   sl.registerLazySingleton<BeaconRepository>(() => BeaconRepositoryImpl(sl()));
 
+  sl.registerLazySingleton<ProximityNotifier>(
+    () => LocalProximityNotifier(FlutterLocalNotificationsPlugin()),
+  );
+
   sl.registerLazySingleton(() => CheckScanStatus(sl()));
   sl.registerLazySingleton(() => WatchScanStatus(sl()));
   sl.registerLazySingleton(() => RequestScanPermissions(sl()));
   sl.registerLazySingleton(() => WatchNearbyBeacons(sl()));
   sl.registerLazySingleton(() => StopScanning(sl()));
 
-  sl.registerFactory(() => BeaconBloc(sl(), sl(), sl(), sl(), sl()));
+  sl.registerFactory(() => BeaconBloc(sl(), sl(), sl(), sl(), sl(), sl()));
 }
 
 void _initAlerts() {

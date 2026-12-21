@@ -8,4 +8,9 @@ class BeaconConfig {
 
   /// Distance (metres) for the "you are within 5 m" message.
   static const alertDistance = 5.0;
+
+  /// A beacon must move beyond this before it can trigger the 5 m alert again.
+  /// The 1 m gap (hysteresis) stops noisy readings around 5 m from
+  /// firing repeated notifications.
+  static const alertExitDistance = 6.0;
 }

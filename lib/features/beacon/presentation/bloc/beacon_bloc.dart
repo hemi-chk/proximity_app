@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:proximity_app/core/constants/beacon_config.dart';
 import 'package:proximity_app/features/beacon/domain/entities/beacon_entity.dart';
 import 'package:proximity_app/features/beacon/domain/entities/scan_status.dart';
+import 'package:proximity_app/features/beacon/domain/services/proximity_notifier.dart';
 import 'package:proximity_app/features/beacon/domain/usecases/beacon_usecases.dart';
 
 part 'beacon_event.dart';
@@ -18,13 +20,12 @@ class BeaconBloc extends Bloc<BeaconEvent, BeaconState> {
     this._requestPermissions,
     this._watchBeacons,
     this._stopScanning,
+    this._notifier,
   ) : super(const BeaconState()) {
     on<BeaconMonitoringStarted>(_onStarted);
     on<BeaconPermissionsRequested>(_onPermissionsRequested);
     on<_ScanStatusChanged>(_onStatusChanged);
-    on<_BeaconsUpdated>(
-      (event, emit) => emit(state.copyWith(beacons: event.beacons)),
-    );
+    on<_BeaconsUpdated>(_onBeaconsUpdated);
   }
 
   final CheckScanStatus _checkStatus;
@@ -32,9 +33,16 @@ class BeaconBloc extends Bloc<BeaconEvent, BeaconState> {
   final RequestScanPermissions _requestPermissions;
   final WatchNearbyBeacons _watchBeacons;
   final StopScanning _stopScanning;
+  final ProximityNotifier _notifier;
 
   StreamSubscription<ScanStatus>? _statusSub;
   StreamSubscription<List<BeaconEntity>>? _beaconSub;
+
+  /// Beacons currently in view (to detect "newly detected").
+  final Set<String> _seen = {};
+
+  /// Beacons currently inside the alert distance (to detect "just entered 5 m").
+  final Set<String> _inRange = {};
 
   Future<void> _onStarted(
     BeaconMonitoringStarted event,
@@ -70,6 +78,34 @@ class BeaconBloc extends Bloc<BeaconEvent, BeaconState> {
     }
   }
 
+  void _onBeaconsUpdated(_BeaconsUpdated event, Emitter<BeaconState> emit) {
+    debugPrint('[scan] ${DateTime.now().toIso8601String().substring(11, 19)} '
+        '${event.beacons.map((b) => '${b.major}-${b.minor}: ${b.distance.toStringAsFixed(1)} m').join(', ')}');
+
+    final visible = event.beacons.map((b) => b.id).toSet();
+
+    // Beacons that left view can trigger "detected" again when they return.
+    _seen.retainAll(visible);
+    _inRange.retainAll(visible);
+
+    for (final beacon in event.beacons) {
+      if (_seen.add(beacon.id)) {
+        unawaited(_notifier.beaconDetected(beacon));
+      }
+
+      if (!_inRange.contains(beacon.id) &&
+          beacon.isWithin(BeaconConfig.alertDistance)) {
+        _inRange.add(beacon.id);
+        unawaited(_notifier.withinRange(beacon));
+      } else if (_inRange.contains(beacon.id) &&
+          beacon.distance > BeaconConfig.alertExitDistance) {
+        _inRange.remove(beacon.id);
+      }
+    }
+
+    emit(state.copyWith(beacons: event.beacons));
+  }
+
   void _startScanning() {
     if (_beaconSub != null) return; // already scanning
     _beaconSub = _watchBeacons().listen(
@@ -86,6 +122,8 @@ class BeaconBloc extends Bloc<BeaconEvent, BeaconState> {
   Future<void> _stop() async {
     await _beaconSub?.cancel();
     _beaconSub = null;
+    _seen.clear();
+    _inRange.clear();
     await _stopScanning();
   }
 
